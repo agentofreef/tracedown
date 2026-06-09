@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tracedown</title>
+    <script>
+      // Apply persisted theme before paint to avoid a flash.
+      // Default: aggressive cyber-industrial, light ("white").
+      (function () {
+        var e = document.documentElement;
+        e.dataset.style = localStorage.getItem("td-style") || "cyber";
+        e.dataset.mode = localStorage.getItem("td-mode") || "light";
+      })();
+    </script>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar"></aside>
+      <section id="doclist"></section>
+      <main id="viewer"></main>
+    </div>
+
+    <div id="drop-overlay" class="drop-overlay hidden">
+      <div class="drop-card">
+        <svg class="drop-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7.5 11 4.5 4.5 4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        <div>松开以导入 Markdown</div>
+      </div>
+    </div>
+
+    <div id="fs-preview" class="fs-preview hidden"></div>
+    <div id="settings-page" class="settings-page hidden"></div>
+    <div id="graph-view" class="graph-view hidden">
+      <div class="graph-bar">
+        <span class="graph-title">知识图谱</span>
+        <span class="graph-stats" id="graph-stats"></span>
+        <input id="graph-search" class="graph-search" type="text" placeholder="搜索文档 / 标签…" />
+        <button id="graph-close" class="btn ghost">完成</button>
+      </div>
+      <div id="graph-canvas" class="graph-canvas"></div>
+    </div>
+    <div id="organize-view" class="organize-view hidden">
+      <div class="organize-bar">
+        <span class="organize-title" id="organize-name"></span>
+        <span class="organize-stats" id="organize-stats"></span>
+        <button id="organize-apply" class="btn primary">应用此方案</button>
+        <button id="organize-close" class="btn ghost">关闭</button>
+      </div>
+      <div class="organize-body">
+        <div id="organize-plan" class="organize-plan"></div>
+        <aside id="organize-chat" class="organize-chat">
+          <div class="chat-head">
+            <span>AI 整理助手</span>
+            <button id="chat-min" class="btn ghost" title="缩小/展开">缩小</button>
+          </div>
+          <div id="chat-messages" class="chat-messages"></div>
+          <div class="chat-input-row">
+            <input id="chat-input" class="chat-input" type="text" placeholder="继续调整,例如:把草稿单独成组…" />
+            <button id="chat-send" class="btn primary">发送</button>
+          </div>
+        </aside>
+      </div>
+    </div>
+    <div id="search-overlay" class="search-overlay hidden">
+      <div class="search-box">
+        <input id="search-input" class="search-input" type="text" placeholder="混合搜索:关键词 + 语义(回车/输入即搜)…" />
+        <div id="search-results" class="search-results"></div>
+      </div>
+    </div>
+    <div id="ai-progress" class="ai-progress hidden"></div>
+    <div id="context-menu" class="context-menu hidden"></div>
+    <div id="toast" class="toast hidden"></div>
+  </body>
+</html>
