@@ -7,6 +7,37 @@ use std::sync::Mutex;
 use db::{init_schema, AppState};
 use tauri::Manager;
 
+/// macOS: install a right-click Quick Action (Services menu) that opens the
+/// selected files/folders in Tracedown. Self-contained — writes the bundled
+/// Automator workflow into ~/Library/Services on first run, no external tools.
+#[cfg(target_os = "macos")]
+fn install_quick_action() {
+    use std::path::PathBuf;
+
+    let home = match std::env::var_os("HOME") {
+        Some(h) => PathBuf::from(h),
+        None => return,
+    };
+    let contents = home.join("Library/Services/用 Tracedown 打开.workflow/Contents");
+    let info = contents.join("Info.plist");
+    // Install once; never clobber a copy the user may have customized/removed-on-purpose.
+    if info.exists() {
+        return;
+    }
+    if std::fs::create_dir_all(&contents).is_err() {
+        return;
+    }
+    let _ = std::fs::write(&info, include_str!("../quick_action/Info.plist"));
+    let _ = std::fs::write(
+        contents.join("document.wflow"),
+        include_str!("../quick_action/document.wflow"),
+    );
+    // Ask the pasteboard server to register the new service immediately.
+    let _ = std::process::Command::new("/System/Library/CoreServices/pbs")
+        .arg("-update")
+        .status();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -62,6 +93,9 @@ pub fn run() {
                     .items(&[&app_menu, &edit_menu])
                     .build()?;
                 app.set_menu(menu)?;
+
+                // Register the Finder right-click Quick Action (first run only).
+                install_quick_action();
             }
             Ok(())
         })

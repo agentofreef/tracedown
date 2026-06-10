@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Tracedown",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "com.tracedown.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -19,8 +19,8 @@
         "minWidth": 880,
         "minHeight": 560,
         "dragDropEnabled": true,
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true
+        "titleBarStyle": "Visible",
+        "hiddenTitle": false
       }
     ],
     "security": {

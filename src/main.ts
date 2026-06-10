@@ -13,17 +13,21 @@ import type {
   VersionMeta,
   AiSettings,
   DocIndex,
+  Graph,
+  GraphNode,
   OrganizePlan,
   PlanFolder,
   ChatMessage,
 } from "./api";
 import { renderMarkdown, enhanceMermaid } from "./markdown";
+import { updateAsciiBg } from "./asciiBg";
 import {
   icImport,
   icFolderImport,
   icFolderPlus,
-  icLibrary,
-  icArchive,
+  icInbox,
+  icOrganized,
+  icFile,
   icFolder,
   icChevron,
   icGraph,
@@ -32,6 +36,10 @@ import {
   icHistory,
   icExpand,
   icSettings,
+  icPanelCollapse,
+  icPanelExpand,
+  icCollapseAll,
+  icColumns,
   brandMark,
 } from "./icons";
 
@@ -54,6 +62,8 @@ function applyTheme(style: Style, mode: Mode): void {
   root.dataset.mode = mode;
   localStorage.setItem("td-style", style);
   localStorage.setItem("td-mode", mode);
+  // The dynamic ASCII background only runs in cyber-industrial + dark.
+  updateAsciiBg(style === "cyber" && mode === "dark");
 }
 
 // ---------------------------------------------------------------------------
@@ -160,14 +170,9 @@ function confirmModal(message: string): Promise<boolean> {
 // state
 // ---------------------------------------------------------------------------
 
-type View =
-  | { kind: "all" }
-  | { kind: "uncategorized" }
-  | { kind: "folder"; id: number };
-
 interface State {
   folders: Folder[];
-  view: View;
+  /** all documents (the middle Explorer tree places them under their folders) */
   documents: Document[];
   selectedDocId: number | null;
   open: OpenResult | null;
@@ -176,8 +181,16 @@ interface State {
   versionContent: string | null;
   showHistory: boolean;
   fullscreen: boolean;
+  /** sidebar minimized to an icon rail (does not disappear) */
+  sidebarMin: boolean;
+  /** middle file-list column hidden for immersive reading (only while a doc is open) */
+  docListHidden: boolean;
+  /** whether the indexed-AI info bar is expanded (collapsed by default per doc) */
+  aiBarExpanded: boolean;
   /** folder ids whose children are expanded (collapsed by default) */
   expandedFolders: Set<number>;
+  /** which collection the left activity bar has selected for the middle Explorer */
+  activeSection: "inbox" | "organized";
   aiSettings: AiSettings | null;
   /** doc ids checked for batch indexing */
   selectedDocs: Set<number>;
@@ -189,7 +202,6 @@ interface State {
 
 const state: State = {
   folders: [],
-  view: { kind: "all" },
   documents: [],
   selectedDocId: null,
   open: null,
@@ -197,7 +209,12 @@ const state: State = {
   versionContent: null,
   showHistory: false,
   fullscreen: false,
+  sidebarMin: localStorage.getItem("td-sidebar-min") === "1",
+  docListHidden: localStorage.getItem("td-doclist-hidden") === "1",
+  aiBarExpanded: false,
   expandedFolders: new Set<number>(),
+  activeSection:
+    localStorage.getItem("td-active-section") === "organized" ? "organized" : "inbox",
   aiSettings: null,
   selectedDocs: new Set<number>(),
   openIndex: null,
@@ -625,26 +642,16 @@ async function loadFolders(): Promise<void> {
 }
 
 async function loadDocuments(): Promise<void> {
-  if (state.view.kind === "all") {
-    state.documents = await api.listAllDocuments();
-  } else if (state.view.kind === "uncategorized") {
-    state.documents = await api.listDocuments(null);
-  } else {
-    state.documents = await api.listDocuments(state.view.id);
-  }
-}
-
-async function selectView(view: View): Promise<void> {
-  state.view = view;
-  await loadDocuments();
-  renderSidebar();
-  renderDocList();
+  // The middle Explorer shows the whole tree, so we always load every document
+  // and group them by folder at render time.
+  state.documents = await api.listAllDocuments();
 }
 
 async function selectDocument(docId: number): Promise<void> {
   state.selectedDocId = docId;
   state.viewingVersionId = null;
   state.versionContent = null;
+  state.aiBarExpanded = false;
   const result = await api.openDocument(docId);
   state.open = result;
   try {
@@ -701,7 +708,6 @@ async function doImport(paths: string[]): Promise<void> {
     const sum = await api.importMixed(paths, null); // always land in 未整理
     await loadFolders();
     await loadDocuments();
-    renderSidebar();
     renderDocList();
     if (sum.documents_imported > 0) {
       const folders = sum.folders_created
@@ -729,7 +735,6 @@ async function importDirViaDialog(): Promise<void> {
     const sum = await api.importDirectory(dir, null); // always land in 未整理
     await loadFolders();
     await loadDocuments();
-    renderSidebar();
     renderDocList();
     if (sum.documents_imported > 0) {
       toast(`导入目录: ${sum.documents_imported} 个文档 / 新建 ${sum.folders_created} 个文件夹`);
@@ -746,18 +751,14 @@ async function newFolder(parentId: number | null, organized: boolean): Promise<v
   if (!name) return;
   await api.createFolder(name, parentId, organized);
   await loadFolders();
-  renderSidebar();
+  renderDocList();
 }
 
 /** Move a folder between the 未整理 inbox and the 整理 area. */
 async function toggleFolderOrganized(folder: Folder): Promise<void> {
   await api.setFolderOrganized(folder.id, !folder.organized);
   await loadFolders();
-  if (state.view.kind === "folder" && state.view.id === folder.id) {
-    await loadDocuments();
-    renderDocList();
-  }
-  renderSidebar();
+  renderDocList();
   toast(folder.organized ? "已移回未整理" : "已移入整理");
 }
 
@@ -766,7 +767,7 @@ async function renameFolderAction(folder: Folder): Promise<void> {
   if (!name) return;
   await api.renameFolder(folder.id, name);
   await loadFolders();
-  renderSidebar();
+  renderDocList();
 }
 
 async function deleteFolderAction(folder: Folder): Promise<void> {
@@ -774,11 +775,7 @@ async function deleteFolderAction(folder: Folder): Promise<void> {
   if (!ok) return;
   await api.deleteFolder(folder.id);
   await loadFolders();
-  if (state.view.kind === "folder" && state.view.id === folder.id) {
-    state.view = { kind: "all" };
-  }
   await loadDocuments();
-  renderSidebar();
   renderDocList();
 }
 
@@ -1063,44 +1060,217 @@ async function embedFolder(folderId: number): Promise<void> {
 // knowledge graph view (force-graph, Layer 0)
 // ---------------------------------------------------------------------------
 
+// The graph is explored, not dumped: search a node, pick it as the focus, then
+// draw only its 1/2/3-hop neighborhood (BFS over the full graph, client-side).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let graphFg: any = null;
-let graphSearch = "";
+let fullGraph: Graph | null = null;
+const graphAdj = new Map<string, string[]>();
+let graphFocus: string | null = null;
+let graphDepth = 1;
+let graphGlobalStats = "";
+let graphSearchTimer: number | undefined;
 
 function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+const graphNodeLabel = (n: GraphNode): string => (n.kind === "doc" ? n.label : "#" + n.label);
+
+function buildGraphAdj(g: Graph): void {
+  graphAdj.clear();
+  const add = (a: string, b: string) => {
+    const l = graphAdj.get(a);
+    if (l) l.push(b);
+    else graphAdj.set(a, [b]);
+  };
+  for (const e of g.edges) {
+    add(e.source, e.target);
+    add(e.target, e.source);
+  }
+}
+
+/** BFS hop-distance from a root node, capped at `depth`. */
+function hopDistances(rootId: string, depth: number): Map<string, number> {
+  const dist = new Map<string, number>([[rootId, 0]]);
+  let frontier = [rootId];
+  for (let d = 1; d <= depth; d++) {
+    const next: string[] = [];
+    for (const id of frontier) {
+      for (const nb of graphAdj.get(id) ?? []) {
+        if (!dist.has(nb)) {
+          dist.set(nb, d);
+          next.push(nb);
+        }
+      }
+    }
+    frontier = next;
+    if (!frontier.length) break;
+  }
+  return dist;
+}
+
+function destroyGraphFg(): void {
+  if (graphFg && typeof graphFg._destructor === "function") graphFg._destructor();
+  graphFg = null;
+}
+
+function showGraphMessage(msg: string): void {
+  destroyGraphFg();
+  byId("graph-canvas").innerHTML = `<div class="graph-empty">${esc(msg)}</div>`;
+}
+
+const GRAPH_HINT = "在上方搜索一个文档或标签,选中后选择「一 / 二 / 三级关联」绘制其子图。";
+
 async function openGraph(): Promise<void> {
   const view = byId("graph-view");
   view.classList.remove("hidden");
-  const stats = byId("graph-stats");
-  stats.textContent = "加载中…";
-
-  let data;
+  byId("graph-stats").textContent = "加载中…";
   try {
-    data = await api.getGraph();
+    fullGraph = await api.getGraph();
   } catch (e) {
     toast(`图谱加载失败: ${String(e)}`);
     view.classList.add("hidden");
     return;
   }
+  buildGraphAdj(fullGraph);
+  graphFocus = null;
+  graphDepth = 1;
+  (byId("graph-search") as HTMLInputElement).value = "";
+  byId("graph-results").classList.add("hidden");
+  byId("graph-results").innerHTML = "";
+  renderGraphDepth();
+  renderGraphFocusLabel();
 
-  const docCount = data.nodes.filter((n) => n.kind === "doc").length;
-  const tagCount = data.nodes.filter((n) => n.kind === "tag").length;
-  stats.textContent = `${docCount} 文档 · ${tagCount} 标签 · ${data.edges.length} 关系`;
-
-  const el = byId("graph-canvas");
-  el.innerHTML = "";
-  if (!data.edges.length) {
-    el.innerHTML =
-      '<div class="graph-empty">还没有可成图的关系。先给未整理文档做 AI 分析(打标签),或在文档里用 [[标题]] / 相对链接互相引用。</div>';
+  const docCount = fullGraph.nodes.filter((n) => n.kind === "doc").length;
+  const tagCount = fullGraph.nodes.filter((n) => n.kind === "tag").length;
+  if (!fullGraph.nodes.length) {
+    graphGlobalStats = "";
+    byId("graph-stats").textContent = "";
+    showGraphMessage(
+      "还没有可成图的节点。先给文档做 AI 分析(打标签),或在文档里用 [[标题]] / 相对链接互相引用。",
+    );
     return;
   }
+  graphGlobalStats = `${docCount} 文档 · ${tagCount} 标签 · ${fullGraph.edges.length} 关系`;
+  byId("graph-stats").textContent = graphGlobalStats;
+  showGraphMessage(GRAPH_HINT);
+}
 
-  const nodes = data.nodes.map((n) => ({ ...n }));
-  const links = data.edges.map((e) => ({ source: e.source, target: e.target, kind: e.kind }));
+function renderGraphDepth(): void {
+  const el = byId("graph-depth");
+  const labels: Record<number, string> = { 1: "一级", 2: "二级", 3: "三级" };
+  el.innerHTML = [1, 2, 3]
+    .map(
+      (d) =>
+        `<button class="gdepth-btn${graphDepth === d ? " active" : ""}" data-d="${d}">${labels[d]}</button>`,
+    )
+    .join("");
+  el.querySelectorAll<HTMLElement>("[data-d]").forEach((b) =>
+    b.addEventListener("click", () => {
+      graphDepth = Number(b.dataset.d);
+      renderGraphDepth();
+      if (graphFocus) drawFocusGraph();
+    }),
+  );
+}
 
+function renderGraphFocusLabel(): void {
+  const el = byId("graph-focus");
+  if (!graphFocus || !fullGraph) {
+    el.innerHTML = "";
+    return;
+  }
+  const n = fullGraph.nodes.find((x) => x.id === graphFocus);
+  if (!n) {
+    el.innerHTML = "";
+    return;
+  }
+  const docId = n.doc_id;
+  const openBtn =
+    n.kind === "doc" && docId != null ? ` <button id="graph-open-doc" class="link-btn">打开</button>` : "";
+  el.innerHTML = `焦点:${esc(graphNodeLabel(n))}${openBtn} <button id="graph-clear" class="link-btn">清除</button>`;
+  document.getElementById("graph-open-doc")?.addEventListener("click", () => {
+    closeGraph();
+    if (docId != null) void selectDocument(docId);
+  });
+  document.getElementById("graph-clear")?.addEventListener("click", clearGraphFocus);
+}
+
+function clearGraphFocus(): void {
+  graphFocus = null;
+  (byId("graph-search") as HTMLInputElement).value = "";
+  byId("graph-results").classList.add("hidden");
+  renderGraphFocusLabel();
+  byId("graph-stats").textContent = graphGlobalStats;
+  showGraphMessage(GRAPH_HINT);
+}
+
+function runGraphSearch(q: string): void {
+  const results = byId("graph-results");
+  const query = q.trim().toLowerCase();
+  if (!query || !fullGraph) {
+    results.classList.add("hidden");
+    results.innerHTML = "";
+    return;
+  }
+  const matches = fullGraph.nodes
+    .filter((n) => {
+      const hay = (n.kind === "doc" ? `${n.label} ${n.summary ?? ""}` : n.label).toLowerCase();
+      return hay.includes(query);
+    })
+    .sort((a, b) => (graphAdj.get(b.id)?.length ?? 0) - (graphAdj.get(a.id)?.length ?? 0))
+    .slice(0, 40);
+  if (!matches.length) {
+    results.innerHTML = '<div class="graph-result-empty">无匹配</div>';
+    results.classList.remove("hidden");
+    return;
+  }
+  results.innerHTML = matches
+    .map(
+      (n) =>
+        `<div class="graph-result" data-id="${esc(n.id)}">
+           <span class="gr-kind ${n.kind}">${n.kind === "doc" ? "文档" : "标签"}</span>
+           <span class="gr-label">${esc(graphNodeLabel(n))}</span>
+           <span class="gr-deg" title="关联数">${graphAdj.get(n.id)?.length ?? 0}</span>
+         </div>`,
+    )
+    .join("");
+  results.classList.remove("hidden");
+  results.querySelectorAll<HTMLElement>("[data-id]").forEach((el) =>
+    el.addEventListener("click", () => setGraphFocus(el.dataset.id ?? "")),
+  );
+}
+
+function setGraphFocus(id: string): void {
+  if (!id || !fullGraph) return;
+  graphFocus = id;
+  const n = fullGraph.nodes.find((x) => x.id === id);
+  (byId("graph-search") as HTMLInputElement).value = n ? graphNodeLabel(n) : "";
+  byId("graph-results").classList.add("hidden");
+  renderGraphFocusLabel();
+  drawFocusGraph();
+}
+
+function drawFocusGraph(): void {
+  if (!fullGraph || !graphFocus) return;
+  const dist = hopDistances(graphFocus, graphDepth);
+  const ids = new Set(dist.keys());
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const nodes = fullGraph.nodes
+    .filter((n) => ids.has(n.id))
+    .map((n) => ({ ...n, hop: dist.get(n.id) ?? 99 }) as any);
+  const links = fullGraph.edges
+    .filter((e) => ids.has(e.source) && ids.has(e.target))
+    .map((e) => ({ source: e.source, target: e.target, kind: e.kind }));
+  byId("graph-stats").textContent = `${graphDepth} 级关联 · ${nodes.length} 节点 / ${links.length} 关系`;
+  void initForceGraph(nodes, links);
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function initForceGraph(nodes: any[], links: any[]): Promise<void> {
+  const el = byId("graph-canvas");
+  el.innerHTML = "";
   const text = cssVar("--text") || "#111";
   const dim = cssVar("--text-faint") || "#999";
   const bg = cssVar("--bg") || "#fff";
@@ -1108,6 +1278,7 @@ async function openGraph(): Promise<void> {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const ForceGraph: any = (await import("force-graph")).default;
+  destroyGraphFg();
   graphFg = ForceGraph()(el);
   graphFg
     .backgroundColor(bg)
@@ -1122,13 +1293,12 @@ async function openGraph(): Promise<void> {
     .linkDirectionalArrowRelPos(1)
     .nodeCanvasObject((n: any, ctx: CanvasRenderingContext2D, scale: number) => {
       const isDoc = n.kind === "doc";
-      const r = isDoc ? 4 : 2.6;
-      const hay = (isDoc ? `${n.summary ?? ""} ${n.label}` : n.label).toLowerCase();
-      const match = graphSearch !== "" && hay.includes(graphSearch);
-      ctx.globalAlpha = graphSearch !== "" && !match ? 0.12 : 1;
+      const isFocus = n.id === graphFocus;
+      const r = isFocus ? 6.5 : isDoc ? 4 : 2.6;
+      ctx.globalAlpha = Math.max(0.32, 1 - (n.hop ?? 0) * 0.26);
       ctx.beginPath();
       ctx.arc(n.x, n.y, r, 0, 2 * Math.PI);
-      if (isDoc) {
+      if (isDoc || isFocus) {
         ctx.fillStyle = text;
         ctx.fill();
       } else {
@@ -1138,10 +1308,17 @@ async function openGraph(): Promise<void> {
         ctx.strokeStyle = dim;
         ctx.stroke();
       }
-      if (scale > 1.1 || match) {
-        const raw = isDoc ? n.summary || n.label : "#" + n.label;
-        const label = raw.length > 22 ? raw.slice(0, 22) + "…" : raw;
-        ctx.font = `${11 / scale}px ${isDoc ? "sans-serif" : "monospace"}`;
+      if (isFocus) {
+        ctx.lineWidth = 2 / scale;
+        ctx.strokeStyle = text;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r + 2.5 / scale, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+      if (isFocus || (n.hop ?? 0) <= 1 || scale > 1.1) {
+        const raw = isDoc ? n.label : "#" + n.label;
+        const label = raw.length > 24 ? raw.slice(0, 24) + "…" : raw;
+        ctx.font = `${(isFocus ? 12.5 : 11) / scale}px ${isDoc ? "sans-serif" : "monospace"}`;
         ctx.fillStyle = isDoc ? text : dim;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
@@ -1152,28 +1329,22 @@ async function openGraph(): Promise<void> {
     .nodePointerAreaPaint((n: any, color: string, ctx: CanvasRenderingContext2D) => {
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(n.x, n.y, n.kind === "doc" ? 5 : 3.5, 0, 2 * Math.PI);
+      ctx.arc(n.x, n.y, n.kind === "doc" ? 6 : 4, 0, 2 * Math.PI);
       ctx.fill();
     })
-    .onNodeClick((n: any) => {
-      if (n.kind === "doc" && n.doc_id != null) {
-        closeGraph();
-        void selectDocument(n.doc_id);
-      } else {
-        graphFg.centerAt(n.x, n.y, 500);
-        graphFg.zoom(2.5, 500);
-      }
-    })
+    .onNodeClick((n: any) => setGraphFocus(n.id)) // click re-centers exploration
     .width(el.clientWidth)
     .height(el.clientHeight);
 
-  graphFg.d3Force("charge").strength(-90);
+  graphFg.d3Force("charge").strength(-110);
+  setTimeout(() => {
+    if (graphFg) graphFg.zoomToFit(450, 70);
+  }, 450);
 }
 
 function closeGraph(): void {
   byId("graph-view").classList.add("hidden");
-  if (graphFg && typeof graphFg._destructor === "function") graphFg._destructor();
-  graphFg = null;
+  destroyGraphFg();
   byId("graph-canvas").innerHTML = "";
 }
 
@@ -1387,7 +1558,6 @@ async function doApplyOrganize(): Promise<void> {
   closeOrganize();
   await loadFolders();
   await loadDocuments();
-  renderSidebar();
   renderDocList();
   toast("已应用整理方案");
 }
@@ -1459,110 +1629,133 @@ function folderChildren(parentId: number | null, organized: boolean): Folder[] {
   );
 }
 
-function renderFolderTree(
-  parentId: number | null,
-  depth: number,
-  organized: boolean,
-): string {
-  return folderChildren(parentId, organized)
-    .map((f) => {
-      const active =
-        state.view.kind === "folder" && state.view.id === f.id ? " active" : "";
-      const pad = 12 + depth * 14;
-      const hasKids = folderChildren(f.id, organized).length > 0;
-      const expanded = state.expandedFolders.has(f.id);
-      const chev = hasKids
-        ? `<span class="chev${expanded ? " open" : ""}">${icChevron}</span>`
-        : `<span class="chev-spacer"></span>`;
-      const sub = expanded ? renderFolderTree(f.id, depth + 1, organized) : "";
-      return `
-        <div class="nav-item${active}" data-folder="${f.id}" style="padding-left:${pad}px">
-          ${chev}<span class="nav-icon">${icFolder}</span><span class="nav-label">${esc(f.name)}</span>
-        </div>${sub}`;
-    })
-    .join("");
+/** Documents that live directly in a folder (null = uncategorized inbox root). */
+function docsInFolder(folderId: number | null): Document[] {
+  return state.documents.filter((d) => d.folder_id === folderId);
 }
 
+/** A folder node in the Explorer tree: folders first, then its documents. */
+function renderTreeFolder(f: Folder, depth: number, organized: boolean): string {
+  const pad = 8 + depth * 14;
+  const subFolders = folderChildren(f.id, organized);
+  const subDocs = docsInFolder(f.id);
+  const hasKids = subFolders.length + subDocs.length > 0;
+  const expanded = state.expandedFolders.has(f.id);
+  const chev = hasKids
+    ? `<span class="chev${expanded ? " open" : ""}">${icChevron}</span>`
+    : `<span class="chev-spacer"></span>`;
+  const kids = expanded
+    ? subFolders.map((c) => renderTreeFolder(c, depth + 1, organized)).join("") +
+      subDocs.map((d) => renderTreeDoc(d, depth + 1)).join("")
+    : "";
+  return `
+    <div class="nav-item tree-folder" data-folder="${f.id}" style="padding-left:${pad}px">
+      ${chev}<span class="nav-icon">${icFolder}</span><span class="nav-label">${esc(f.name)}</span>
+    </div>${kids}`;
+}
+
+/** A document (file) leaf in the Explorer tree. */
+function renderTreeDoc(d: Document, depth: number): string {
+  const active = d.id === state.selectedDocId ? " active" : "";
+  const pad = 8 + depth * 14 + 14; // align past the chevron column
+  let badge = "";
+  if (d.missing) badge = '<span class="tree-badge warn" title="源文件已丢失">!</span>';
+  else if (d.indexed_at)
+    badge = `<span class="tree-badge ai" title="已 AI 索引 · ${d.tag_count} 标签"></span>`;
+  return `
+    <div class="nav-item tree-doc${active}" data-doc="${d.id}" style="padding-left:${pad}px" title="${esc(d.source_path)}">
+      <span class="nav-icon">${icFile}</span><span class="nav-label">${esc(d.title)}</span>${badge}
+    </div>`;
+}
+
+/** Minimize the sidebar to an icon rail (kept visible), or restore it. */
+function applySidebarMin(min: boolean): void {
+  state.sidebarMin = min;
+  byId("app").classList.toggle("sidebar-min", min);
+  localStorage.setItem("td-sidebar-min", min ? "1" : "0");
+}
+
+/** Collapse every expanded folder in both the 未整理 and 整理 trees. */
+function collapseAllFolders(): void {
+  state.expandedFolders.clear();
+  renderDocList();
+}
+
+/** Switch the middle Explorer between the 未整理 and 整理 collections. */
+function setActiveSection(s: "inbox" | "organized"): void {
+  state.activeSection = s;
+  localStorage.setItem("td-active-section", s);
+  renderSidebar();
+  renderDocList();
+}
+
+/** Reflect the open document in the window/page title (native + self-drawn strip). */
+function setWindowTitle(): void {
+  const docTitle = state.open?.document.title;
+  const title = docTitle ? `${docTitle} — Tracedown` : "Tracedown";
+  document.title = title;
+  void getCurrentWindow().setTitle(title).catch(() => {});
+  const el = document.getElementById("win-title");
+  if (el) el.textContent = title;
+}
+
+/** Toggle the middle file-list column (immersive reading); only bites while a doc is open. */
+function toggleDocList(): void {
+  state.docListHidden = !state.docListHidden;
+  localStorage.setItem("td-doclist-hidden", state.docListHidden ? "1" : "0");
+  applyDocListHidden();
+  renderViewer();
+}
+
+/** Hide the doclist column only when it makes sense (a document is open). */
+function applyDocListHidden(): void {
+  byId("app").classList.toggle("doclist-hidden", state.docListHidden && !!state.open);
+}
+
+// The left column is now a slim menu bar (global actions only). The file/folder
+// directory lives in the middle column (renderDocList), VSCode-style.
 function renderSidebar(): void {
   const sidebar = byId("sidebar");
-  const allActive = state.view.kind === "all" ? " active" : "";
-  const uncActive = state.view.kind === "uncategorized" ? " active" : "";
+  const min = state.sidebarMin;
   sidebar.innerHTML = `
     <div class="titlebar" data-tauri-drag-region>
       ${brandMark}<span class="brand">Tracedown</span>
+      <button id="btn-sidebar-toggle" class="titlebar-toggle" title="${min ? "展开侧栏" : "最小化侧栏"}">${min ? icPanelExpand : icPanelCollapse}</button>
     </div>
     <div class="sidebar-actions">
       <button id="btn-import" class="btn primary">${icImport}<span>导入文件</span></button>
       <button id="btn-import-dir" class="btn ghost" title="扫描目录中的 Markdown 并按结构导入">${icFolderImport}<span>导入文件夹</span></button>
     </div>
     <nav class="nav">
-      <div class="nav-item${allActive}" data-view="all">
-        <span class="nav-icon">${icLibrary}</span><span class="nav-label">全部文档</span>
+      <div class="nav-item${state.activeSection === "inbox" ? " active" : ""}" data-section="inbox">
+        <span class="nav-icon">${icInbox}</span><span class="nav-label">未整理</span>
       </div>
+      <div class="nav-item${state.activeSection === "organized" ? " active" : ""}" data-section="organized">
+        <span class="nav-icon">${icOrganized}</span><span class="nav-label">整理</span>
+      </div>
+      <div class="nav-sep"></div>
       <div class="nav-item" id="nav-search">
-        <span class="nav-icon">${icSearch}</span><span class="nav-label">搜索 (Cmd+K)</span>
+        <span class="nav-icon">${icSearch}</span><span class="nav-label">搜索</span><span class="nav-kbd">Cmd K</span>
       </div>
       <div class="nav-item" id="nav-graph">
         <span class="nav-icon">${icGraph}</span><span class="nav-label">知识图谱</span>
       </div>
-
-      <div class="nav-section"><span>未整理</span></div>
-      <div class="nav-item${uncActive}" data-view="uncategorized">
-        <span class="nav-icon">${icArchive}</span><span class="nav-label">未整理文件</span>
-      </div>
-      ${renderFolderTree(null, 0, false)}
-
-      <div class="nav-section">
-        <span>整理</span>
-        <span class="nav-section-actions">
-          <button id="btn-organize" class="btn ghost nav-section-btn" title="AI 整理未整理文档">AI 整理</button>
-          <button id="btn-newfolder" class="btn ghost icon-only nav-section-btn" title="新建文件夹">${icFolderPlus}</button>
-        </span>
-      </div>
-      ${renderFolderTree(null, 0, true) || '<div class="nav-empty">右键未整理的文件夹可移入此处</div>'}
     </nav>
     <div class="sidebar-foot">
       <button id="btn-settings" class="btn ghost" title="设置 / 主题">${icSettings}<span>设置</span></button>
     </div>`;
 
+  byId("btn-sidebar-toggle").addEventListener("click", () => applySidebarMin(!state.sidebarMin));
   byId("btn-import").addEventListener("click", () => void importViaDialog());
   byId("btn-import-dir").addEventListener("click", () => void importDirViaDialog());
-  byId("btn-newfolder").addEventListener("click", () => void newFolder(null, true));
-  byId("btn-organize").addEventListener("click", () => void openOrganize());
   byId("btn-settings").addEventListener("click", () => openSettings());
   byId("nav-graph").addEventListener("click", () => void openGraph());
   byId("nav-search").addEventListener("click", () => openSearch());
 
-  sidebar.querySelectorAll<HTMLElement>("[data-view]").forEach((el) => {
-    el.addEventListener("click", () => {
-      const v = el.dataset.view;
-      void selectView(v === "all" ? { kind: "all" } : { kind: "uncategorized" });
-    });
-  });
-
-  sidebar.querySelectorAll<HTMLElement>("[data-folder]").forEach((el) => {
-    const id = Number(el.dataset.folder);
-    el.addEventListener("click", () => {
-      if (state.expandedFolders.has(id)) state.expandedFolders.delete(id);
-      else state.expandedFolders.add(id);
-      void selectView({ kind: "folder", id });
-    });
-    el.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      const folder = state.folders.find((f) => f.id === id);
-      if (!folder) return;
-      showMenu(e.clientX, e.clientY, [
-        {
-          label: folder.organized ? "移回未整理" : "移入整理",
-          onClick: () => void toggleFolderOrganized(folder),
-        },
-        { label: "AI 分析此文件夹", onClick: () => void analyzeFolder(id) },
-        { label: "向量计算此文件夹", onClick: () => void embedFolder(id) },
-        { label: "新建子文件夹", onClick: () => void newFolder(id, folder.organized) },
-        { label: "重命名", onClick: () => void renameFolderAction(folder) },
-        { label: "删除", danger: true, onClick: () => void deleteFolderAction(folder) },
-      ]);
-    });
+  sidebar.querySelectorAll<HTMLElement>("[data-section]").forEach((el) => {
+    el.addEventListener("click", () =>
+      setActiveSection(el.dataset.section === "organized" ? "organized" : "inbox"),
+    );
   });
 }
 
@@ -1595,89 +1788,84 @@ function moveSubmenu(docId: number): MenuItem[] {
   return items;
 }
 
-function viewTitle(): string {
-  if (state.view.kind === "all") return "全部文档";
-  if (state.view.kind === "uncategorized") return "未分类";
-  return folderPathLabel(state.view.id);
-}
+// ---------------------------------------------------------------------------
+// rendering — middle column: VSCode-style Explorer tree (folders + files)
+// ---------------------------------------------------------------------------
 
 function renderDocList(): void {
   const panel = byId("doclist");
-  const selectedInView = state.documents.filter((d) => state.selectedDocs.has(d.id)).length;
-  const allSelected = state.documents.length > 0 && selectedInView === state.documents.length;
+  const sec = state.activeSection;
+  const isInbox = sec === "inbox";
+  const title = isInbox ? "未整理" : "整理";
+  const headIcon = isInbox ? icInbox : icOrganized;
 
-  const rows = state.documents
-    .map((d) => {
-      const active = d.id === state.selectedDocId ? " active" : "";
-      const checked = state.selectedDocs.has(d.id) ? " checked" : "";
-      const badges: string[] = [];
-      if (d.missing) badges.push('<span class="badge warn">丢失</span>');
-      if (!d.tracking_enabled) badges.push('<span class="badge mute">不追踪</span>');
-      else badges.push(`<span class="badge">v${d.version_count}</span>`);
-      badges.push(
-        d.indexed_at
-          ? `<span class="badge ai">AI·${d.tag_count}</span>`
-          : '<span class="badge mute">未索引</span>',
-      );
-      return `
-        <div class="doc-item${active}" data-doc="${d.id}">
-          <label class="doc-check"><input type="checkbox" data-check="${d.id}"${checked} /></label>
-          <div class="doc-body">
-            <div class="doc-title">${esc(d.title)}</div>
-            <div class="doc-meta">
-              ${badges.join("")}
-              <span class="doc-size">${fmtSize(d.size_bytes)}</span>
-            </div>
-            <div class="doc-path" title="${esc(d.source_path)}">${esc(d.source_path)}</div>
-          </div>
-        </div>`;
-    })
-    .join("");
+  // The middle shows the tree of whichever collection the left bar selected.
+  let body: string;
+  if (isInbox) {
+    body =
+      folderChildren(null, false)
+        .map((f) => renderTreeFolder(f, 0, false))
+        .join("") +
+      docsInFolder(null)
+        .map((d) => renderTreeDoc(d, 0))
+        .join("");
+    if (!body) {
+      body =
+        state.documents.length === 0 && state.folders.length === 0
+          ? '<div class="empty-hint">把 .md 拖进窗口,或点左侧「导入文件」</div>'
+          : '<div class="nav-empty">未整理为空</div>';
+    }
+  } else {
+    body =
+      folderChildren(null, true)
+        .map((f) => renderTreeFolder(f, 0, true))
+        .join("") ||
+      '<div class="nav-empty">右键未整理的文件夹可移入此处,或在此新建文件夹</div>';
+  }
 
   panel.innerHTML = `
     <div class="doclist-header">
-      <span class="doclist-title">${esc(viewTitle())}</span>
-      <span class="doclist-count">${state.documents.length}</span>
+      <span class="doclist-title"><span class="header-icon">${headIcon}</span>${title}</span>
+      <span class="explorer-actions">
+        <button id="btn-collapse-all" class="section-act" title="收起全部文件夹">${icCollapseAll}</button>
+        ${isInbox ? `<button id="btn-organize" class="section-act wide" title="AI 整理未整理文档">AI</button>` : ""}
+        <button id="btn-newfolder" class="section-act" title="新建文件夹">${icFolderPlus}</button>
+      </span>
     </div>
-    <div class="doclist-actions">
-      <button id="dl-selectall" class="btn ghost mini">${allSelected ? "清空" : "全选"}</button>
-      <button id="dl-analyze" class="btn ghost mini"${selectedInView ? "" : " disabled"}>AI 分析选中 (${selectedInView})</button>
-    </div>
-    <div class="doc-scroll">
-      ${rows || '<div class="empty-hint">把 .md 拖进窗口,或点「导入文件」</div>'}
-    </div>`;
+    <div class="doc-scroll explorer-scroll">${body}</div>`;
 
-  byId("dl-selectall").addEventListener("click", () => {
-    if (allSelected) state.documents.forEach((d) => state.selectedDocs.delete(d.id));
-    else state.documents.forEach((d) => state.selectedDocs.add(d.id));
-    renderDocList();
-  });
-  byId("dl-analyze").addEventListener("click", () => {
-    const sel = state.documents.filter((d) => state.selectedDocs.has(d.id));
-    const todo = sel.filter((d) => !d.indexed_at).map((d) => d.id);
-    if (!todo.length) {
-      toast(sel.length ? "选中的都已索引,已跳过" : "未选中文档");
-      return;
-    }
-    void analyzeBatch(todo);
-  });
+  byId("btn-collapse-all").addEventListener("click", () => collapseAllFolders());
+  document.getElementById("btn-organize")?.addEventListener("click", () => void openOrganize());
+  byId("btn-newfolder").addEventListener("click", () => void newFolder(null, !isInbox));
 
-  panel.querySelectorAll<HTMLInputElement>("[data-check]").forEach((cb) => {
-    cb.addEventListener("click", (e) => e.stopPropagation());
-    cb.addEventListener("change", () => {
-      const id = Number(cb.dataset.check);
-      if (cb.checked) state.selectedDocs.add(id);
-      else state.selectedDocs.delete(id);
+  panel.querySelectorAll<HTMLElement>("[data-folder]").forEach((el) => {
+    const id = Number(el.dataset.folder);
+    el.addEventListener("click", () => {
+      if (state.expandedFolders.has(id)) state.expandedFolders.delete(id);
+      else state.expandedFolders.add(id);
       renderDocList();
+    });
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      const folder = state.folders.find((f) => f.id === id);
+      if (!folder) return;
+      showMenu(e.clientX, e.clientY, [
+        {
+          label: folder.organized ? "移回未整理" : "移入整理",
+          onClick: () => void toggleFolderOrganized(folder),
+        },
+        { label: "AI 分析此文件夹", onClick: () => void analyzeFolder(id) },
+        { label: "向量计算此文件夹", onClick: () => void embedFolder(id) },
+        { label: "新建子文件夹", onClick: () => void newFolder(id, folder.organized) },
+        { label: "重命名", onClick: () => void renameFolderAction(folder) },
+        { label: "删除", danger: true, onClick: () => void deleteFolderAction(folder) },
+      ]);
     });
   });
 
   panel.querySelectorAll<HTMLElement>("[data-doc]").forEach((el) => {
     const id = Number(el.dataset.doc);
-    el.addEventListener("click", (e) => {
-      if ((e.target as HTMLElement).closest(".doc-check")) return;
-      void selectDocument(id);
-    });
+    el.addEventListener("click", () => void selectDocument(id));
     el.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       const doc = state.documents.find((d) => d.id === id);
@@ -1723,6 +1911,8 @@ function renderViewer(): void {
         <h2>Tracedown</h2>
         <p>选择左侧文档开始浏览。每次刷新若内容有变,会自动存一个带时间戳的版本。</p>
       </div>`;
+    setWindowTitle();
+    applyDocListHidden();
     return;
   }
 
@@ -1750,34 +1940,50 @@ function renderViewer(): void {
   const historyBtn = `<button id="btn-history" class="btn ghost${state.showHistory ? " active" : ""}">${icHistory}<span>历史 (${doc.version_count})</span></button>`;
 
   const idx = state.openIndex;
-  const aiBar = doc.indexed_at
-    ? `<div class="ai-bar indexed">
-         <div class="ai-bar-main">
-           <div class="ai-summary">${esc(idx?.summary ?? doc.summary ?? "")}</div>
+  const summaryText = idx?.summary ?? doc.summary ?? "";
+  const expanded = state.aiBarExpanded;
+  // AI status sits inline on the title row as a compact chip.
+  const aiChip = doc.indexed_at
+    ? `<button class="ai-chip on${expanded ? " open" : ""}" id="ai-bar-toggle" title="${expanded ? "收起 AI 信息" : "展开 AI 摘要与标签"}">
+         <span class="ai-chip-dot"></span>AI 索引 · ${doc.tag_count}
+       </button>`
+    : `<button class="ai-chip" id="btn-index" title="点击进行 AI 分析">未 AI 索引</button>`;
+  // Expanded detail (summary + tags) drops below the bar only when indexed + open.
+  const aiPanel =
+    doc.indexed_at && expanded
+      ? `<div class="ai-bar-body">
+           <div class="ai-summary">${esc(summaryText)}</div>
            <div class="ai-tags">${(idx?.tags ?? [])
              .map((t) => `<span class="tag${state.embeddedTags.has(t) ? " embedded" : ""}">${esc(t)}</span>`)
              .join("")}</div>
-         </div>
-         <div class="ai-bar-meta">已索引 ${fmtTime(doc.indexed_at)} · ${fmtTokens(doc.index_tokens)} token <button id="btn-reindex" class="link-btn">重新分析</button></div>
-       </div>`
-    : `<div class="ai-bar"><span class="ai-bar-none">未 AI 索引</span> <button id="btn-index" class="link-btn">AI 分析</button></div>`;
+           <div class="ai-bar-meta">已索引 ${fmtTime(doc.indexed_at)} · ${fmtTokens(doc.index_tokens)} token <button id="btn-reindex" class="link-btn">重新分析</button></div>
+         </div>`
+      : "";
 
   viewer.innerHTML = `
     <div class="viewer-bar" data-tauri-drag-region>
-      <div class="viewer-title">${esc(doc.title)}</div>
+      <div class="viewer-head">
+        <div class="viewer-title">${esc(doc.title)}</div>
+        ${aiChip}
+      </div>
       <div class="viewer-tools">
+        <button id="btn-toggle-list" class="btn ghost icon-only${state.docListHidden ? " active" : ""}" title="${state.docListHidden ? "显示文件列" : "收起文件列"}">${icColumns}</button>
         <button id="btn-refresh" class="btn ghost" title="重新读取磁盘文件并比对">${icRefresh}<span>刷新</span></button>
         ${historyBtn}
         <button id="btn-fullscreen" class="btn ghost icon-only" title="全屏预览 (Cmd+V)">${icExpand}</button>
       </div>
     </div>
     ${banner}
-    ${aiBar}
+    ${aiPanel}
     <div class="viewer-split">
       <article class="markdown-body${onHistory ? " historic" : ""}">${body}</article>
       ${state.showHistory ? renderHistoryPanel(open.versions, doc) : ""}
     </div>`;
 
+  setWindowTitle();
+  applyDocListHidden();
+
+  byId("btn-toggle-list").addEventListener("click", () => toggleDocList());
   byId("btn-refresh").addEventListener("click", () => void manualRefresh());
   byId("btn-history").addEventListener("click", () => {
     state.showHistory = !state.showHistory;
@@ -1785,6 +1991,10 @@ function renderViewer(): void {
   });
   byId("btn-fullscreen").addEventListener("click", () => void enterFullscreen());
 
+  document.getElementById("ai-bar-toggle")?.addEventListener("click", () => {
+    state.aiBarExpanded = !state.aiBarExpanded;
+    renderViewer();
+  });
   document.getElementById("btn-back-latest")?.addEventListener("click", () => void viewVersion(null));
   document.getElementById("btn-preview-large")?.addEventListener("click", () => void previewTooLarge(doc.id));
   document.getElementById("btn-index")?.addEventListener("click", () => void analyzeBatch([doc.id]));
@@ -1893,9 +2103,14 @@ async function init(): Promise<void> {
   } catch {
     state.embeddedTags = new Set();
   }
+  // initial theme was applied by the inline script in index.html; sync the
+  // ASCII background to it (only runs in cyber + dark).
+  updateAsciiBg(getStyle() === "cyber" && getMode() === "dark");
+
   await loadFolders();
   await loadDocuments();
   renderSidebar();
+  applySidebarMin(state.sidebarMin);
   renderDocList();
   renderViewer();
   await wireDragDrop();
@@ -1921,7 +2136,11 @@ async function init(): Promise<void> {
         void exitFullscreen();
       } else if (!byId("graph-view").classList.contains("hidden")) {
         e.preventDefault();
-        closeGraph();
+        if (!byId("graph-results").classList.contains("hidden")) {
+          byId("graph-results").classList.add("hidden");
+        } else {
+          closeGraph();
+        }
       }
     }
   });
@@ -1951,7 +2170,14 @@ async function init(): Promise<void> {
 
   byId("graph-close").addEventListener("click", closeGraph);
   byId("graph-search").addEventListener("input", (e) => {
-    graphSearch = (e.target as HTMLInputElement).value.trim().toLowerCase();
+    const q = (e.target as HTMLInputElement).value;
+    if (graphSearchTimer) window.clearTimeout(graphSearchTimer);
+    graphSearchTimer = window.setTimeout(() => runGraphSearch(q), 180);
+  });
+  // hide the results dropdown when clicking elsewhere in the graph view
+  byId("graph-view").addEventListener("mousedown", (e) => {
+    const t = e.target as HTMLElement;
+    if (!t.closest(".graph-search-wrap")) byId("graph-results").classList.add("hidden");
   });
   window.addEventListener("resize", () => {
     const view = byId("graph-view");

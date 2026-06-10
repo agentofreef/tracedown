@@ -17,6 +17,7 @@
     <script type="module" src="/src/main.ts" defer></script>
   </head>
   <body>
+    <div id="win-title" class="win-title hidden" data-tauri-drag-region></div>
     <div id="app">
       <aside id="sidebar"></aside>
       <section id="doclist"></section>
@@ -36,7 +37,12 @@
       <div class="graph-bar">
         <span class="graph-title">知识图谱</span>
         <span class="graph-stats" id="graph-stats"></span>
-        <input id="graph-search" class="graph-search" type="text" placeholder="搜索文档 / 标签…" />
+        <div class="graph-search-wrap">
+          <input id="graph-search" class="graph-search" type="text" placeholder="搜索文档 / 标签,选中后绘制关联…" />
+          <div id="graph-results" class="graph-results hidden"></div>
+        </div>
+        <div class="graph-depth" id="graph-depth"></div>
+        <span class="graph-focus" id="graph-focus"></span>
         <button id="graph-close" class="btn ghost">完成</button>
       </div>
       <div id="graph-canvas" class="graph-canvas"></div>

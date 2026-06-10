@@ -98,12 +98,60 @@ button {
   display: none !important;
 }
 
+/* ---- self-drawn window title (macOS Overlay titlebar) ---- */
+
+.win-title {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-faint);
+  pointer-events: none; /* never block the traffic lights or the drag bars below */
+  z-index: 50;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  padding: 0 90px; /* keep clear of the traffic lights on the left */
+  text-transform: var(--label-transform);
+  letter-spacing: var(--label-spacing);
+}
+
+/* ---- dynamic ASCII background (cyber + dark only) ---- */
+
+#ascii-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  display: none;
+  pointer-events: none;
+}
+
 /* ---- layout ---- */
 
 #app {
   display: grid;
-  grid-template-columns: 234px 300px 1fr;
+  grid-template-columns: 200px 340px 1fr;
   height: 100vh;
+  border-top: 1px solid var(--border-strong);
+  position: relative;
+  z-index: 1; /* sit above the ASCII canvas */
+}
+
+/* In cyber + dark, let the ASCII background show through the chrome, but keep
+   the markdown reading surface solid so the preview never sits over animation. */
+[data-style="cyber"][data-mode="dark"] #sidebar,
+[data-style="cyber"][data-mode="dark"] #doclist,
+[data-style="cyber"][data-mode="dark"] #viewer {
+  background: transparent;
+}
+
+[data-style="cyber"][data-mode="dark"] .markdown-body {
+  background: var(--bg);
 }
 
 #sidebar {
@@ -137,11 +185,12 @@ button {
 /* ---- sidebar ---- */
 
 .titlebar {
-  height: 52px;
-  padding: 26px 16px 6px;
+  height: 48px;
+  padding: 0 16px;
   display: flex;
   align-items: center;
   gap: 9px;
+  border-bottom: 1px solid var(--border-strong);
 }
 
 .brand {
@@ -170,13 +219,131 @@ button {
 .nav {
   flex: 1;
   overflow-y: auto;
-  padding: 4px 8px 16px;
+  padding: 4px 0 16px;
+}
+
+.nav-top {
+  padding-bottom: 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--border);
 }
 
 .sidebar-foot {
   border-top: 1px solid var(--border);
   padding: 8px 12px;
   display: flex;
+}
+
+/* ---- sidebar minimize (icon rail) ---- */
+
+.titlebar-toggle {
+  margin-left: auto;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  padding: 4px 6px;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.titlebar-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.titlebar-toggle .ic {
+  font-size: 17px;
+}
+
+#app.sidebar-min {
+  grid-template-columns: 56px 340px 1fr;
+}
+
+.sidebar-min .titlebar {
+  justify-content: center;
+  padding: 26px 0 6px;
+  gap: 0;
+}
+
+.sidebar-min .titlebar .brand-mark,
+.sidebar-min .brand {
+  display: none;
+}
+
+.sidebar-min .titlebar-toggle {
+  margin-left: 0;
+}
+
+.sidebar-min .sidebar-actions {
+  padding: 4px 8px 10px;
+}
+
+.sidebar-min .sidebar-actions .btn {
+  padding: 9px 0;
+  justify-content: center;
+}
+
+.sidebar-min .sidebar-actions .btn span {
+  display: none;
+}
+
+.sidebar-min .nav {
+  padding: 4px 6px 16px;
+}
+
+.sidebar-min .nav-top {
+  border-bottom: none;
+  margin-bottom: 0;
+}
+
+.sidebar-min .section-head,
+.sidebar-min .nav-empty,
+.sidebar-min .nav-kbd,
+.sidebar-min .nav-item[data-folder] {
+  display: none;
+}
+
+.sidebar-min .nav-item {
+  justify-content: center;
+  height: 30px;
+  padding: 0;
+  gap: 0;
+}
+
+.sidebar-min .nav-label,
+.sidebar-min .chev,
+.sidebar-min .chev-spacer {
+  display: none;
+}
+
+.sidebar-min .sidebar-foot {
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.sidebar-min .sidebar-foot .btn span {
+  display: none;
+}
+
+.sidebar-min .sidebar-foot .btn {
+  padding: 7px 9px;
+}
+
+/* ---- hide the middle file-list column (immersive reading) ---- */
+
+#app.doclist-hidden {
+  grid-template-columns: 200px 1fr;
+}
+
+#app.sidebar-min.doclist-hidden {
+  grid-template-columns: 56px 1fr;
+}
+
+#app.doclist-hidden #doclist {
+  display: none;
 }
 
 /* ---- buttons ---- */
@@ -241,29 +408,47 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 12px;
-  border-radius: var(--radius);
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 0;
   cursor: pointer;
   color: var(--text);
   user-select: none;
+  font-size: 13.5px;
+  position: relative;
 }
 
 .nav-item:hover {
   background: var(--hover);
 }
 
+/* monochrome "active" — subtle fill + a 2px accent bar on the left (VSCode-style) */
 .nav-item.active {
   background: var(--active);
-  font-weight: 550;
+  font-weight: 500;
+  box-shadow: inset 2px 0 0 var(--text);
 }
 
-[data-style="cyber"] .nav-item.active {
-  background: var(--text);
-  color: var(--bg);
+.nav-item.active .nav-icon {
+  color: var(--text);
 }
 
-[data-style="cyber"] .nav-item.active .nav-icon {
-  color: var(--bg);
+.nav-kbd {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  letter-spacing: 0.04em;
+}
+
+.nav-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 8px 14px;
+}
+
+.sidebar-min .nav-sep {
+  margin: 8px 12px;
 }
 
 .nav-icon {
@@ -271,6 +456,7 @@ button {
   align-items: center;
   font-size: 16px;
   color: var(--text-dim);
+  flex-shrink: 0;
 }
 
 .nav-item.active .nav-icon {
@@ -278,6 +464,8 @@ button {
 }
 
 .nav-label {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -308,6 +496,114 @@ button {
 
 .nav-item.active .chev {
   color: inherit;
+}
+
+/* ---- VSCode-style Explorer sections ---- */
+
+.explorer-section + .explorer-section {
+  margin-top: 6px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px 0 10px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-dim);
+}
+
+.section-head:hover {
+  color: var(--text);
+}
+
+.section-chev {
+  display: inline-flex;
+  align-items: center;
+  width: 14px;
+  flex-shrink: 0;
+  color: var(--text-faint);
+  transition: transform 0.12s ease;
+}
+
+.section-chev .ic {
+  font-size: 13px;
+}
+
+.explorer-section:not(.collapsed) .section-chev {
+  transform: rotate(90deg);
+}
+
+.section-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  font-size: 15px;
+  color: var(--text-dim);
+}
+
+.section-head:hover .section-icon {
+  color: var(--text);
+}
+
+.section-title {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.section-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0; /* revealed on header hover, VSCode-style */
+  transition: opacity 0.12s ease;
+}
+
+.section-head:hover .section-actions {
+  opacity: 1;
+}
+
+.section-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  border-radius: var(--radius);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--ui-font);
+}
+
+.section-act:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.section-act .ic {
+  font-size: 15px;
+}
+
+.section-body {
+  padding-bottom: 6px;
+}
+
+.explorer-section.collapsed .section-body {
+  display: none;
 }
 
 .nav-section {
@@ -355,25 +651,35 @@ button {
   width: 24px;
   height: 24px;
   display: block;
-  border-radius: var(--radius);
   flex-shrink: 0;
 }
 
 /* ---- document list ---- */
 
 .doclist-header {
+  height: 48px;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  padding: 26px 18px 10px;
-  border-bottom: 1px solid var(--border);
+  padding: 0 18px;
+  border-bottom: 1px solid var(--border-strong);
 }
 
 .doclist-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-weight: 600;
   font-size: 14px;
   text-transform: var(--label-transform);
   letter-spacing: var(--label-spacing);
+}
+
+.header-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 16px;
+  color: var(--text-dim);
 }
 
 .doclist-count {
@@ -386,6 +692,47 @@ button {
   flex: 1;
   overflow-y: auto;
   padding: 6px;
+}
+
+/* ---- middle column: VSCode Explorer tree ---- */
+
+.explorer-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0; /* revealed on header hover, VSCode-style */
+  transition: opacity 0.12s ease;
+}
+
+.doclist-header:hover .explorer-actions {
+  opacity: 1;
+}
+
+.explorer-scroll {
+  padding: 4px 0 16px;
+}
+
+.tree-badge {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 10px;
+}
+
+.tree-badge.ai {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text);
+  display: inline-block;
+}
+
+[data-style="cyber"] .tree-badge.ai {
+  border-radius: 0;
+}
+
+.tree-badge.warn {
+  color: var(--text);
+  font-weight: 700;
 }
 
 .doc-item {
@@ -489,14 +836,21 @@ button {
 /* ---- viewer ---- */
 
 .viewer-bar {
-  height: 52px;
+  height: 48px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 18px;
-  padding-top: 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-strong);
   gap: 12px;
+}
+
+.viewer-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
 }
 
 .viewer-title {
@@ -505,6 +859,54 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+
+/* inline AI status chip on the title row */
+.ai-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: var(--ui-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-chip:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.ai-chip.on {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+
+.ai-chip.on:hover {
+  opacity: 0.88;
+  background: var(--text);
+  color: var(--bg);
+}
+
+.ai-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+[data-style="cyber"] .ai-chip-dot {
+  border-radius: 0;
 }
 
 .viewer-tools {
@@ -1046,6 +1448,81 @@ button {
   color: var(--text-faint);
 }
 
+/* indexed bar: collapsed by default, click the head to expand */
+.ai-bar.indexed {
+  display: block;
+  padding: 0;
+}
+
+.ai-bar-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.ai-bar-head:hover {
+  background: var(--hover);
+}
+
+.ai-bar-chev {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-faint);
+  transition: transform 0.12s ease;
+  flex-shrink: 0;
+}
+
+.ai-bar-chev .ic {
+  font-size: 13px;
+}
+
+.ai-bar.expanded .ai-bar-chev {
+  transform: rotate(90deg);
+}
+
+.ai-bar-label {
+  font-weight: 600;
+  flex-shrink: 0;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.ai-bar-brief {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-bar.expanded .ai-bar-brief {
+  display: none;
+}
+
+.ai-bar-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-bar-body {
+  padding: 11px 18px 12px;
+  background: var(--hover);
+  border-bottom: 1px solid var(--border);
+}
+
+.ai-bar-body .ai-bar-meta {
+  margin-top: 8px;
+}
+
 /* ---- AI progress overlay ---- */
 
 .ai-progress {
@@ -1139,9 +1616,15 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-.graph-search {
+.graph-search-wrap {
+  position: relative;
   margin-left: auto;
-  width: 240px;
+  width: 300px;
+  flex-shrink: 0;
+}
+
+.graph-search {
+  width: 100%;
   padding: 7px 11px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -1154,6 +1637,109 @@ button {
 
 .graph-search:focus {
   border-color: var(--text);
+}
+
+.graph-results {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 340px;
+  overflow-y: auto;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  z-index: 10;
+}
+
+.graph-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border);
+}
+
+.graph-result:hover {
+  background: var(--hover);
+}
+
+.gr-kind {
+  font-size: 10px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.gr-kind.doc {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+
+.gr-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.gr-deg {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.graph-result-empty {
+  padding: 12px;
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 13px;
+}
+
+.graph-depth {
+  display: flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.gdepth-btn {
+  padding: 6px 10px;
+  font-size: 12px;
+  background: transparent;
+  color: var(--text-dim);
+  border: none;
+  cursor: pointer;
+  font-family: var(--ui-font);
+  white-space: nowrap;
+}
+
+.gdepth-btn + .gdepth-btn {
+  border-left: 1px solid var(--border-strong);
+}
+
+.gdepth-btn.active {
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.graph-focus {
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
 }
 
 .graph-canvas {
