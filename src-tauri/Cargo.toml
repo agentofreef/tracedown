@@ -1,6 +1,6 @@
 [package]
 name = "tracedown"
-version = "0.1.1"
+version = "0.1.2"
 description = "Tracedown — a markdown browser with git-like per-document version tracking"
 authors = ["you"]
 edition = "2021"

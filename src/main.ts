@@ -278,6 +278,44 @@ function hideMenu(): void {
 
 document.addEventListener("click", hideMenu);
 
+// Right-clicking anywhere in the app shows OUR styled menu, never the native
+// WebKit one. Elements with their own context menu (tree rows, version rows)
+// run first and call preventDefault — we detect that and don't override them.
+// Editable fields keep the native menu so copy/paste still works there.
+function defaultContextMenu(target: HTMLElement): MenuItem[] {
+  const items: MenuItem[] = [];
+  const sel = window.getSelection?.()?.toString().trim() ?? "";
+  if (sel) {
+    items.push({
+      label: "复制",
+      onClick: () => void navigator.clipboard.writeText(sel).catch(() => {}),
+    });
+  }
+  if (state.open && target.closest("#viewer")) {
+    items.push({ label: "刷新文档", onClick: () => void manualRefresh() });
+    items.push({
+      label: state.fullscreen ? "退出全屏" : "全屏预览",
+      onClick: () => void toggleFullscreen(),
+    });
+  }
+  items.push({ label: "搜索…", onClick: () => openSearch() });
+  items.push({ label: "知识图谱", onClick: () => void openGraph() });
+  items.push({ label: "导入文件", onClick: () => void importViaDialog() });
+  items.push({ label: "设置", onClick: () => openSettings() });
+  return items;
+}
+
+document.addEventListener("contextmenu", (e) => {
+  const t = e.target as HTMLElement | null;
+  if (!t) return;
+  // keep the native menu inside editable fields (right-click paste etc.)
+  if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
+  // a specific element handler already showed its own menu
+  if (e.defaultPrevented) return;
+  e.preventDefault();
+  showMenu(e.clientX, e.clientY, defaultContextMenu(t));
+});
+
 // ---------------------------------------------------------------------------
 // settings page (theme + AI configuration)
 // ---------------------------------------------------------------------------
@@ -1070,6 +1108,16 @@ let graphFocus: string | null = null;
 let graphDepth = 1;
 let graphGlobalStats = "";
 let graphSearchTimer: number | undefined;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let graphHoverNode: any = null;
+// node click vs double-click discrimination (single = refocus, double = preview)
+let gClickId: string | null = null;
+let gClickTime = 0;
+let gClickTimer: number | undefined;
+// dockable preview drawer
+let graphPreviewSide: "left" | "right" =
+  localStorage.getItem("td-graph-preview-side") === "left" ? "left" : "right";
+let graphPreviewDoc: number | null = null;
 
 function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -1125,6 +1173,7 @@ const GRAPH_HINT = "在上方搜索一个文档或标签,选中后选择「一 /
 async function openGraph(): Promise<void> {
   const view = byId("graph-view");
   view.classList.remove("hidden");
+  closeGraphPreview();
   byId("graph-stats").textContent = "加载中…";
   try {
     fullGraph = await api.getGraph();
@@ -1268,6 +1317,33 @@ function drawFocusGraph(): void {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+function graphContextMenu(n: any | null): MenuItem[] {
+  if (n) {
+    const items: MenuItem[] = [];
+    if (n.kind === "doc" && n.doc_id != null) {
+      items.push({ label: "预览", onClick: () => void openGraphPreview(n.doc_id, n.label) });
+      items.push({
+        label: "打开文档",
+        onClick: () => {
+          closeGraph();
+          void selectDocument(n.doc_id);
+        },
+      });
+    }
+    items.push({ label: "以此为焦点", onClick: () => setGraphFocus(n.id) });
+    return items;
+  }
+  // right-click on empty canvas
+  return [
+    { label: "适应窗口", onClick: () => graphFg?.zoomToFit(400, 70) },
+    graphFocus
+      ? { label: "清除焦点", onClick: () => clearGraphFocus() }
+      : { label: "搜索节点…", onClick: () => (byId("graph-search") as HTMLInputElement).focus() },
+    { label: "关闭图谱", onClick: () => closeGraph() },
+  ];
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function initForceGraph(nodes: any[], links: any[]): Promise<void> {
   const el = byId("graph-canvas");
   el.innerHTML = "";
@@ -1294,27 +1370,40 @@ async function initForceGraph(nodes: any[], links: any[]): Promise<void> {
     .nodeCanvasObject((n: any, ctx: CanvasRenderingContext2D, scale: number) => {
       const isDoc = n.kind === "doc";
       const isFocus = n.id === graphFocus;
-      const r = isFocus ? 6.5 : isDoc ? 4 : 2.6;
       ctx.globalAlpha = Math.max(0.32, 1 - (n.hop ?? 0) * 0.26);
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, r, 0, 2 * Math.PI);
-      if (isDoc || isFocus) {
+
+      // Document = filled SQUARE; Keyword = hollow CIRCLE. Shape, not just
+      // fill, so the two kinds are unmistakable in black & white.
+      let extent: number; // half-size / radius, used to offset the label
+      if (isDoc) {
+        const s = isFocus ? 5.5 : 3.6;
+        extent = s;
         ctx.fillStyle = text;
-        ctx.fill();
+        ctx.fillRect(n.x - s, n.y - s, s * 2, s * 2);
+        if (isFocus) {
+          ctx.lineWidth = 1.8 / scale;
+          ctx.strokeStyle = text;
+          const o = s + 2.5 / scale;
+          ctx.strokeRect(n.x - o, n.y - o, o * 2, o * 2);
+        }
       } else {
+        const r = isFocus ? 5 : 3;
+        extent = r;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r, 0, 2 * Math.PI);
         ctx.fillStyle = bg;
         ctx.fill();
-        ctx.lineWidth = 1.2 / scale;
-        ctx.strokeStyle = dim;
+        ctx.lineWidth = (isFocus ? 1.8 : 1.3) / scale;
+        ctx.strokeStyle = isFocus ? text : dim;
         ctx.stroke();
+        if (isFocus) {
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, r + 2.5 / scale, 0, 2 * Math.PI);
+          ctx.lineWidth = 1 / scale;
+          ctx.stroke();
+        }
       }
-      if (isFocus) {
-        ctx.lineWidth = 2 / scale;
-        ctx.strokeStyle = text;
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, r + 2.5 / scale, 0, 2 * Math.PI);
-        ctx.stroke();
-      }
+
       if (isFocus || (n.hop ?? 0) <= 1 || scale > 1.1) {
         const raw = isDoc ? n.label : "#" + n.label;
         const label = raw.length > 24 ? raw.slice(0, 24) + "…" : raw;
@@ -1322,17 +1411,43 @@ async function initForceGraph(nodes: any[], links: any[]): Promise<void> {
         ctx.fillStyle = isDoc ? text : dim;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(label, n.x + r + 2 / scale, n.y);
+        ctx.fillText(label, n.x + extent + 3 / scale, n.y);
       }
       ctx.globalAlpha = 1;
     })
     .nodePointerAreaPaint((n: any, color: string, ctx: CanvasRenderingContext2D) => {
       ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, n.kind === "doc" ? 6 : 4, 0, 2 * Math.PI);
-      ctx.fill();
+      if (n.kind === "doc") {
+        const s = 5;
+        ctx.fillRect(n.x - s, n.y - s, s * 2, s * 2);
+      } else {
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, 4.5, 0, 2 * Math.PI);
+        ctx.fill();
+      }
     })
-    .onNodeClick((n: any) => setGraphFocus(n.id)) // click re-centers exploration
+    .onNodeClick((n: any) => {
+      // single click = re-center exploration; double click a doc = preview drawer
+      const now = Date.now();
+      if (n.id === gClickId && now - gClickTime < 300) {
+        if (gClickTimer) window.clearTimeout(gClickTimer);
+        gClickId = null;
+        if (n.kind === "doc" && n.doc_id != null) void openGraphPreview(n.doc_id, n.label);
+        return;
+      }
+      gClickId = n.id;
+      gClickTime = now;
+      if (gClickTimer) window.clearTimeout(gClickTimer);
+      gClickTimer = window.setTimeout(() => {
+        setGraphFocus(n.id);
+        gClickId = null;
+      }, 240);
+    })
+    // track the hovered node so a right-click (handled on the canvas below) knows
+    // whether it landed on a node or empty space.
+    .onNodeHover((n: any) => {
+      graphHoverNode = n || null;
+    })
     .width(el.clientWidth)
     .height(el.clientHeight);
 
@@ -1342,10 +1457,48 @@ async function initForceGraph(nodes: any[], links: any[]): Promise<void> {
   }, 450);
 }
 
+function applyGraphPreviewSide(): void {
+  const p = byId("graph-preview");
+  p.classList.toggle("left", graphPreviewSide === "left");
+  p.classList.toggle("right", graphPreviewSide === "right");
+  byId("gp-dock-left").classList.toggle("active", graphPreviewSide === "left");
+  byId("gp-dock-right").classList.toggle("active", graphPreviewSide === "right");
+}
+
+function setGraphPreviewSide(side: "left" | "right"): void {
+  graphPreviewSide = side;
+  localStorage.setItem("td-graph-preview-side", side);
+  applyGraphPreviewSide();
+}
+
+/** Double-click a document node -> slide-out preview docked left/right. */
+async function openGraphPreview(docId: number, title: string): Promise<void> {
+  graphPreviewDoc = docId;
+  byId("gp-title").textContent = title;
+  const body = byId("gp-body");
+  body.innerHTML = '<p class="empty-hint">加载中…</p>';
+  byId("graph-preview").classList.remove("hidden");
+  applyGraphPreviewSide();
+  try {
+    const content = await api.readRaw(docId, 2 * 1024 * 1024); // read-only, no version side effects
+    body.innerHTML = renderMarkdown(content);
+    void enhanceMermaid(body, isDark());
+  } catch (e) {
+    body.innerHTML = `<p class="empty-hint">加载失败: ${esc(String(e))}</p>`;
+  }
+}
+
+function closeGraphPreview(): void {
+  byId("graph-preview").classList.add("hidden");
+  graphPreviewDoc = null;
+}
+
 function closeGraph(): void {
   byId("graph-view").classList.add("hidden");
+  closeGraphPreview();
   destroyGraphFg();
   byId("graph-canvas").innerHTML = "";
+  graphHoverNode = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2178,6 +2331,31 @@ async function init(): Promise<void> {
   byId("graph-view").addEventListener("mousedown", (e) => {
     const t = e.target as HTMLElement;
     if (!t.closest(".graph-search-wrap")) byId("graph-results").classList.add("hidden");
+  });
+  // Right-click inside the graph canvas: intercept in the CAPTURE phase so we
+  // beat force-graph's own contextmenu handling, then show our styled menu
+  // (node-aware via the last hovered node).
+  byId("graph-canvas").addEventListener(
+    "contextmenu",
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!graphFg) return;
+      showMenu(e.clientX, e.clientY, graphContextMenu(graphHoverNode));
+    },
+    true,
+  );
+
+  // graph preview drawer controls
+  byId("gp-dock-left").addEventListener("click", () => setGraphPreviewSide("left"));
+  byId("gp-dock-right").addEventListener("click", () => setGraphPreviewSide("right"));
+  byId("gp-close").addEventListener("click", () => closeGraphPreview());
+  byId("gp-open").addEventListener("click", () => {
+    const id = graphPreviewDoc;
+    if (id != null) {
+      closeGraph();
+      void selectDocument(id);
+    }
   });
   window.addEventListener("resize", () => {
     const view = byId("graph-view");

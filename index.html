@@ -46,6 +46,22 @@
         <button id="graph-close" class="btn ghost">完成</button>
       </div>
       <div id="graph-canvas" class="graph-canvas"></div>
+      <div class="graph-legend">
+        <span class="lg-item"><span class="lg-shape lg-doc"></span>文档</span>
+        <span class="lg-item"><span class="lg-shape lg-tag"></span>标签</span>
+      </div>
+      <div id="graph-preview" class="graph-preview hidden">
+        <div class="gp-head">
+          <span class="gp-title" id="gp-title"></span>
+          <div class="gp-actions">
+            <button id="gp-dock-left" class="gp-btn" title="停靠左侧">左</button>
+            <button id="gp-dock-right" class="gp-btn" title="停靠右侧">右</button>
+            <button id="gp-open" class="gp-btn" title="在主界面打开">打开</button>
+            <button id="gp-close" class="gp-btn" title="关闭预览">关闭</button>
+          </div>
+        </div>
+        <article id="gp-body" class="markdown-body gp-body"></article>
+      </div>
     </div>
     <div id="organize-view" class="organize-view hidden">
       <div class="organize-bar">
